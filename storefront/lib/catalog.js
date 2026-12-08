@@ -1,6 +1,6 @@
-/* The catalogue, read from the backend and shaped the way the store's components expect:
-   { id, handle, name, type, collection, red, price, compareAt, tag, tags, categories, images,
-     description, details, seller, offerId, variants, stock, inStock }.
+/* The catalogue, read from the backend and shaped for the store components:
+   { id, handle, name, collection, featured, price, compareAt, tag, tags, categories, images,
+     description, details, offerId, variants, stock, inStock, seller, rank, createdAt }.
    Reads are cached for a minute, and refreshed straight away when the backend calls
    /api/revalidate after a product is approved or a price, stock or order changes. */
 import { medusa, getRegion } from './medusa';
@@ -13,12 +13,10 @@ const PRODUCT_FIELDS = [
 ].join(',');
 
 const OFFER_FIELDS = '+seller.name,+seller.handle,+calculated_price,+inventory_quantity,+product.handle';
-// A minute at most: the backend refreshes the cache at once on every change; this is the safety net.
 const CATALOG_TTL = 60;
 const CACHE = { revalidate: CATALOG_TTL, tags: ['products', 'offers'] };
 
 const unique = (list) => [...new Set(list.filter(Boolean))];
-// a product without photos shows the "photo coming soon" card instead of a broken image
 const withPhoto = (list) => (list.length ? list : [NO_PHOTO]);
 
 /* Vendors write descriptions in the panel's text editor, which saves HTML ("<p>…</p>"). The shop
@@ -36,21 +34,16 @@ export function plainText(html = '') {
       const code = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
       return Number.isFinite(code) && code > 0 && code < 0x110000 ? String.fromCodePoint(code) : m;
     })
-    .replace(/[ \t ]+\n/g, '\n')
+    .replace(/[ \t\u00a0]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .replace(/\n\n(?=• )/g, '\n')
     .trim();
 }
 
-function typeOf(product) {
-  const handles = (product.categories || []).flatMap((c) => [c.handle, c.parent_category?.handle]);
-  return handles.includes('dresses') ? 'dress' : 'saree';
-}
-
 function collectionLabel(product) {
   if (product.collection?.title) return product.collection.title;
-  const leaf = (product.categories || []).find((c) => c.parent_category_id);
-  return leaf?.name || (product.categories || [])[0]?.name || (typeOf(product) === 'dress' ? 'Dresses' : 'Sarees');
+  const leaf = (product.categories || []).find((c) => c.parent_category_id || c.parent_category);
+  return leaf?.name || (product.categories || [])[0]?.name || 'Marketplace';
 }
 
 function priceOf(variant) {
@@ -89,21 +82,30 @@ export function toProduct(product, offers = []) {
 
   const details = Array.isArray(meta.details) && meta.details.length
     ? meta.details
-    : unique([product.material, '6.3 m including blouse piece']);
+    : unique([
+        product.material ? `Material: ${product.material}` : null,
+        winner?.seller?.name ? `Sold & fulfilled by ${winner.seller.name}` : null,
+      ]);
 
   const stock = variants.reduce((s, v) => s + (v.stock ?? 0), 0);
-  // the weave (sub-category, e.g. Banarasi under Sarees) and tags, for the shop filters
-  const categories = (product.categories || [])
-    .filter((c) => c.parent_category_id || c.parent_category)
-    .map((c) => ({ handle: c.handle, name: c.name }));
+
+  // Include both parent and child categories so any category created in Admin/Vendor appears in filters.
+  const catMap = new Map();
+  (product.categories || []).forEach((c) => {
+    if (c?.handle && c?.name) catMap.set(c.handle, { handle: c.handle, name: c.name });
+    if (c?.parent_category?.handle && c?.parent_category?.name) {
+      catMap.set(c.parent_category.handle, { handle: c.parent_category.handle, name: c.parent_category.name });
+    }
+  });
+  const categories = [...catMap.values()];
+
   return {
     id: product.handle,
     productId: product.id,
     handle: product.handle,
     name: product.title,
-    type: typeOf(product),
     collection: collectionLabel(product),
-    red: product.collection?.handle === 'sindoor-edit',
+    featured: (product.tags || []).some((t) => /featured/i.test(t.value)) || product.collection?.handle === 'featured',
     price: cheapest.price,
     compareAt,
     tag: product.tags?.[0]?.value || null,

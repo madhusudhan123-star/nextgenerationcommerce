@@ -1,16 +1,15 @@
 import StoreHome from '@/components/store/StoreHome';
 import { CONFIG } from '@/lib/config';
 
-export const revalidate = 60; // the catalogue is cached for a minute (lib/catalog.js)
+export const revalidate = 60;
 
 export default function HomePage() {
   const org = {
     '@context': 'https://schema.org',
     '@type': 'OnlineStore',
-    name: 'Sindhooram',
+    name: CONFIG.brandName,
     url: CONFIG.siteUrl,
-    logo: `${CONFIG.siteUrl}/logo-full.png`,
-    description: 'Handloom silk sarees from India’s master weavers, sold directly by the weavers who make them.',
+    description: CONFIG.tagline,
     ...(CONFIG.email ? { email: CONFIG.email } : {}),
   };
   return (
